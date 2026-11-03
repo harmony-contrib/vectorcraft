@@ -128,6 +128,8 @@ pub fn system_font_dirs() -> Vec<PathBuf> {
     if cfg!(target_arch = "wasm32") {
         return dirs;
     }
+    #[cfg(target_env = "ohos")]
+    dirs.push(PathBuf::from("/system/fonts"));
     let home = std::env::var_os("HOME").map(PathBuf::from);
     if cfg!(target_os = "macos") {
         dirs.extend(["/System/Library/Fonts", "/Library/Fonts", "/Network/Library/Fonts"].map(Into::into));

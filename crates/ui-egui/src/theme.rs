@@ -530,6 +530,20 @@ pub fn interface_fonts() -> FontDefinitions {
     fonts.families.insert(FontFamily::Name(FONT_UI.into()), family(ui, &fallback));
     fonts.families.insert(FontFamily::Name(FONT_MONO.into()), family(mono, &mono_fallback));
     add_craft_fonts(&mut fonts);
+    #[cfg(target_env = "ohos")]
+    {
+        // Use the system's CJK faces without bundling platform font assets.
+        for (name, path) in
+            [("HarmonyOS_Sans_SC", "/system/fonts/HarmonyOS_Sans_SC.ttf"), ("HarmonyOS_Sans_TC", "/system/fonts/HarmonyOS_Sans_TC.ttf")]
+        {
+            if let Ok(bytes) = std::fs::read(path) {
+                fonts.font_data.insert(name.into(), Arc::new(FontData::from_owned(bytes)));
+                for stack in fonts.families.values_mut() {
+                    stack.push(name.into());
+                }
+            }
+        }
+    }
     fonts
 }
 

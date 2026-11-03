@@ -13,21 +13,22 @@ workspace = true
 default = ["wgpu", "accessibility"]
 wgpu = ["eframe/wgpu", "dep:winsafe"]
 accessibility = ["eframe/accesskit"]
+ohos-control = []
 
 [dependencies]
 vectorcraft-engine = { workspace = true, features = ["bundled-fonts"] }
 vectorcraft-ui-egui = { workspace = true }
 vectorcraft-text = { workspace = true }
-# Shared across the Craft suite: decides who draws the window frame per desktop (compositor vs app)
-# so VectorCraft matches the rest on Linux. `egui` adds `craft_window::decorate`. See #217.
-craft-window = { workspace = true }
 eframe = { workspace = true, features = ["clipboard", "default_fonts", "wayland", "x11"] }
 egui = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }
 chrono = { workspace = true }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+[target.'cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))'.dependencies]
+# Shared across the Craft suite: decides who draws the window frame per desktop (compositor vs app)
+# so VectorCraft matches the rest on Linux. `egui` adds `craft_window::decorate`. See #217.
+craft-window = { workspace = true }
 rfd = { workspace = true }
 # wayland-data-control: native Wayland clipboard (Linux; X11 through XWayland only sees what X11 apps copied).
 arboard = { workspace = true, features = ["image-data", "wayland-data-control"] }
@@ -86,7 +87,7 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = ["
 # already in the build through eframe.
 pollster = "1"
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies]
 # GNOME/Wayland needs client-side window controls without a bundled title font.
 winit = { version = "0.30", default-features = false, features = ["wayland-csd-adwaita-notitle"] }
 # A drawing tablet's pen pressure under X11 and XWayland (src/tablet.rs): XInput2 raw events on a
@@ -110,8 +111,18 @@ wayland-backend = { version = "0.3", features = ["client_system"] }
 # The save dialog's file type (src/portal_save.rs, #2679): the desktop portal over D-Bus, on the
 # systems where rfd shows the portal's dialog. MIT, already in the build through accesskit. Pinned
 # exactly: review the diff before bumping.
-[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "dragonfly", target_os = "netbsd", target_os = "openbsd"))'.dependencies]
+[target.'cfg(all(not(target_env = "ohos"), any(target_os = "linux", target_os = "freebsd", target_os = "dragonfly", target_os = "netbsd", target_os = "openbsd")))'.dependencies]
 zbus = "=5.19.0"
+
+[target.'cfg(target_env = "ohos")'.dependencies]
+vectorcraft-format = { workspace = true }
+eframe = { workspace = true, features = ["wgpu", "persistence"] }
+openharmony-ability = "1.0.0-beta.5"
+# Metadata-only paste availability and the native revision counter (the HAP targets API 22+).
+openharmony-ability-plugin-clipboard = { version = "1.0.0-beta.5", features = ["api-18"] }
+craft-font-catalog = { git = "https://github.com/storytold/craft-libs", rev = "c5a1cbfb5f9049f9270955caffb5bee5997aebf7", default-features = false }
+ohos-hilog-binding = { version = "0.2.3", features = ["log"] }
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "extended-plugins"] }
 
 [build-dependencies]
 # Icon + VERSIONINFO for vectorcraft.exe; build.rs only uses it when targeting Windows.

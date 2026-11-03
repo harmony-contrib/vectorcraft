@@ -1,0 +1,34 @@
+[package]
+name = "vectorcraft-ohos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "OpenHarmony EntryAbility CDYLIB shim for VectorCraft"
+
+[lib]
+crate-type = ["cdylib"]
+
+# Core libraries and the OHOS host forbid unsafe code. `#[ability]` expands N-API registration
+# glue containing unsafe blocks; only this dedicated shim permits the macro's lint override.
+[lints.rust]
+unsafe_code = "deny"
+
+[features]
+default = []
+ohos-control = ["vectorcraft/ohos-control"]
+
+[target.'cfg(target_env = "ohos")'.dependencies]
+vectorcraft = { path = "../vectorcraft" }
+log.workspace = true
+openharmony-ability = "1.0.0-beta.5"
+openharmony-ability-derive = "1.0.0-beta.5"
+napi-ohos = "1.2"
+napi-derive-ohos = "1.2"
+ohos-hilog-binding = { version = "0.2.3", features = ["log"] }
+
+[build-dependencies]
+napi-build-ohos = "1.2"
+
+[[test]]
+name = "host_policy"
+path = "../vectorcraft/src/ohos/policy.rs"
