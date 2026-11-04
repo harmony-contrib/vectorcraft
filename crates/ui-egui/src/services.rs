@@ -71,6 +71,9 @@ pub type OpenInFn = Box<dyn FnMut(&str) -> Result<bool, String>>;
 /// Platform services injected by the host app (desktop or web).
 #[derive(Default)]
 pub struct Services {
+    /// Optional identity for an independent embedding app. None preserves the
+    /// upstream icon, title, About attribution and community links.
+    pub branding: Option<crate::Branding>,
     /// Show an open dialog; returns a path.
     pub pick_open: Option<PickOpen>,
     /// Show a save dialog (suggested name, folder, file types); returns a path.

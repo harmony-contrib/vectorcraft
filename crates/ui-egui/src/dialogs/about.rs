@@ -9,7 +9,8 @@ pub(super) fn show(app: &mut VectorcraftApp, ctx: &egui::Context) {
         return;
     }
     let mut open = true;
-    egui::Window::new(tl!("About VectorCraft"))
+    let title = app.services.branding.as_ref().map_or_else(|| tl!("About VectorCraft").to_owned(), |brand| format!("About {}", brand.name));
+    egui::Window::new(title)
         .collapsible(false)
         .resizable(false)
         .open(&mut open)
@@ -50,9 +51,9 @@ fn about_tab(app: &mut VectorcraftApp, ui: &mut egui::Ui) {
     ui.set_width(380.0);
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::hover());
-        crate::brand::paint_mark(ui, r);
+        crate::brand::paint_mark(ui, r, app.services.branding.as_ref());
         ui.vertical(|ui| {
-            ui.label(egui::RichText::new("VectorCraft").font(theme::semibold(22.0)));
+            ui.label(egui::RichText::new(crate::brand::name(app.services.branding.as_ref())).font(theme::semibold(22.0)));
             ui.label(crate::i18n::fmt(
                 tl!("Version {version} — open-source vector illustration in pure Rust."),
                 &[("version", env!("CARGO_PKG_VERSION"))],
@@ -60,11 +61,14 @@ fn about_tab(app: &mut VectorcraftApp, ui: &mut egui::Ui) {
         });
     });
     ui.add_space(12.0);
-    crate::community::links(app, ui);
+    if app.services.branding.is_none() {
+        crate::community::links(app, ui);
+    }
     ui.add_space(12.0);
     ui.label(
-        egui::RichText::new(tl!(
-            "Part of ArtCraft. MIT OR Apache-2.0. Fonts: Source Sans 3, Inter, JetBrains Mono (OFL). Icons: Lucide (ISC) + VectorCraft."
+        egui::RichText::new(app.services.branding.as_ref().map_or_else(
+            || tl!("Part of ArtCraft. MIT OR Apache-2.0. Fonts: Source Sans 3, Inter, JetBrains Mono (OFL). Icons: Lucide (ISC) + VectorCraft."),
+            |brand| brand.attribution,
         ))
         .size(11.0),
     );

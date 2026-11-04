@@ -110,6 +110,7 @@ mod app;
 mod caches;
 mod clock;
 mod services;
+pub use brand::Branding;
 
 pub use app::MAX_RECENT_FONTS;
 pub use caches::{CacheKey, CanvasCache, LivePaintGapsCache, Perf, PrintTilingCache, SliceCache};

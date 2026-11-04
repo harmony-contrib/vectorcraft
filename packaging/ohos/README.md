@@ -1,6 +1,6 @@
 # VectorCraft for OpenHarmony
 
-The host follows the PhotoCraft and PdfCraft ports in the sibling repositories. The desktop
+The host follows the OpenHarmony ports in the sibling repositories. The desktop
 entry point and platform modules are shared unchanged; `apps/vectorcraft/src/lib.rs` enables
 only the host under `src/ohos/`. `apps/vectorcraft-ohos` contains the Ability registration macro
 and builds `libvectorcraft_ohos.so` for `aarch64-unknown-linux-ohos`.
@@ -30,3 +30,13 @@ background open/place, native pasteboard formats and permission requests, launch
 URL launch, snapshot color picking, rotating logs plus HiLog, system CJK fonts and recovery.
 `ui.json`, `prefs.json`, `ui.ron`, `file-grants.json`, `logs/` and `recovery/` live under the
 Ability preferences directory. GLES is the default wgpu backend unless `WGPU_BACKEND` is set.
+
+## Embedding from a Cargo Git dependency
+
+Independent host applications can consume `vectorcraft-ui-egui` and the engine
+crates through a pinned Git revision. Supply `Services::branding: Some(Branding
+{ name, icon_png, attribution })` to replace the application title, in-app icon
+and About attribution. Embed the PNG in the host with `include_bytes!`; the UI
+crate does not read files outside its own checkout. Contributor and model
+credits remain accessible. `None` preserves the upstream identity and community
+links on every platform.

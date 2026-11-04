@@ -1221,7 +1221,7 @@ fn system_mode_hides_the_mark() {
             .shapes
             .iter()
             .filter_map(|c| match &c.shape {
-                egui::Shape::Mesh(m) if m.texture_id == crate::brand::texture_id(&ctx) => Some(m.calc_bounds()),
+                egui::Shape::Mesh(m) if m.texture_id == crate::brand::texture_id(&ctx, None) => Some(m.calc_bounds()),
                 _ => None,
             })
             .collect();
