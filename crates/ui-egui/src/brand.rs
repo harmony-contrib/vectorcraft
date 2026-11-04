@@ -20,6 +20,11 @@ pub(crate) fn name(branding: Option<&Branding>) -> &'static str {
     branding.map_or("VectorCraft", |brand| brand.name)
 }
 
+/// Keep the translated wording while substituting the embedding app's identity.
+pub(crate) fn label(branding: Option<&Branding>, translated: &str) -> String {
+    branding.map_or_else(|| translated.to_owned(), |brand| translated.replace("VectorCraft", brand.name))
+}
+
 /// The icon's pixels (one transparent pixel if it couldn't be decoded, which a test rules out).
 fn decode(icon: &[u8]) -> egui::ColorImage {
     match image::load_from_memory_with_format(icon, image::ImageFormat::Png) {
@@ -114,5 +119,13 @@ mod tests {
         assert_ne!(host.id(), texture(&ctx, None).id());
         assert_eq!(host.id(), texture(&ctx, Some(&brand)).id());
         assert_eq!(name(None), "VectorCraft");
+    }
+
+    #[test]
+    fn host_labels_preserve_the_translated_wording() {
+        let brand = Branding { name: "Embedded Editor", icon_png: b"", attribution: "Independent adaptation" };
+        assert_eq!(label(None, "Welcome to VectorCraft"), "Welcome to VectorCraft");
+        assert_eq!(label(Some(&brand), "Welcome to VectorCraft"), "Welcome to Embedded Editor");
+        assert_eq!(label(Some(&brand), "关于 VectorCraft"), "关于 Embedded Editor");
     }
 }

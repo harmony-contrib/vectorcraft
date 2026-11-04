@@ -496,10 +496,21 @@ The tab-hover workflow follows the contributor’s requested behavior. All test 
 The new command and validation messages are translated in all 24 language catalogs, including Turkish.
 Scores and hour estimates are unchanged.
 
+## Embedding with an application identity
+
+`Services::branding` accepts a host name, original PNG icon and attribution.
+The window title, app-bar mark, Home welcome, About menu and About dialog use
+that identity. Home and About retain the selected language's translated wording;
+only the application name changes. Contributor credits and format/documentation
+names continue to identify VectorCraft. With no host branding, existing upstream
+labels and icons are unchanged. Headless Home and menu regression tests cover the
+host override; this integration behavior does not change feature-parity scores.
+
 ## Revision history
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-11-04 | minor | Host branding reaches the Home welcome and About menu while preserving translated wording. |
 | 2026-10-31 | minor | Files opened while the app runs open in its window on Windows and Linux (#4892); `--new-instance` opts out. |
 | 2026-10-29 | minor | Linux clipboard: core Wayland protocol text fallback where arboard has neither data-control nor X11 (the Flatpak on GNOME).; its reads wait 2 s at most. |
 | 2026-10-29 | minor | Linux clipboard: a clipboard arboard can't open is retried after 1 s doubling to 60 s and logged once, instead of every 250 ms. |

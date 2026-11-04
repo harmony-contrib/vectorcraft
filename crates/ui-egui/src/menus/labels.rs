@@ -158,6 +158,7 @@ pub fn display_label(app: &VectorcraftApp, id: &str, label: &str) -> String {
     let lang = crate::i18n::current();
     let fmt = crate::i18n::fmt;
     match id {
+        "help.about" => crate::brand::label(app.services.branding.as_ref(), crate::i18n::tr_id(lang, id, label)),
         "edit.undo" | "edit.redo" => {
             let last = app.session.active().and_then(|d| if id == "edit.undo" { d.history.undo.last() } else { d.history.redo.last() });
             // The step's name as the History panel lists it.

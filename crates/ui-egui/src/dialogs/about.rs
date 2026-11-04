@@ -9,7 +9,7 @@ pub(super) fn show(app: &mut VectorcraftApp, ctx: &egui::Context) {
         return;
     }
     let mut open = true;
-    let title = app.services.branding.as_ref().map_or_else(|| tl!("About VectorCraft").to_owned(), |brand| format!("About {}", brand.name));
+    let title = crate::brand::label(app.services.branding.as_ref(), tl!("About VectorCraft"));
     egui::Window::new(title)
         .collapsible(false)
         .resizable(false)

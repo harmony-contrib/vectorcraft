@@ -261,6 +261,21 @@ fn visible_home_texts(
     texts
 }
 
+#[test]
+fn home_and_about_menu_use_the_host_identity() {
+    let services = crate::Services {
+        branding: Some(crate::Branding { name: "Embedded Editor", icon_png: b"", attribution: "Independent adaptation" }),
+        ..Default::default()
+    };
+    let mut app = VectorcraftApp::new(vectorcraft_engine::Session::new(), services);
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx);
+    let texts = visible_home_texts(&mut app, &ctx, (800.0, 300.0), 0.0, vec![]);
+    assert!(texts.iter().any(|(text, _)| text == "Welcome to Embedded Editor"), "{texts:?}");
+    assert!(!texts.iter().any(|(text, _)| text == "Welcome to VectorCraft"), "{texts:?}");
+    assert_eq!(crate::menus::display_label(&app, "help.about", "About VectorCraft"), "About Embedded Editor");
+}
+
 /// Home scrolls when it is taller than the window: in a short window the Community section and
 /// the last preset card are below the fold, the wheel brings them into view, and a card scrolled
 /// into view still opens its preset.
