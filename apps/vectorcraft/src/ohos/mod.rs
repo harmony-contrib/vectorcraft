@@ -1,12 +1,18 @@
 //! OpenHarmony lifecycle host, modeled on PhotoCraft and PdfCraft.
 
 mod clipboard;
+mod file_service;
 mod files;
 mod logging;
 mod policy;
 mod screen;
 mod services;
 
+use craft::{
+    host::{AppInfo, target::ShellInfo},
+    ui::{InstallSpec, shell::embed},
+    window::system::SystemWindows,
+};
 use openharmony_ability::OpenHarmonyApp;
 use std::{
     path::PathBuf,
@@ -16,6 +22,7 @@ use std::{
 use vectorcraft_engine::Session;
 use vectorcraft_ui_egui::{UiState, VectorcraftApp};
 use winit::platform::ohos::events::PlatformEvent;
+use winit::platform::ohos::{plugins::url::UrlExt as _, task};
 
 pub fn start(ability: OpenHarmonyApp) -> Result<(), String> {
     let logger = logging::install_logger();
@@ -30,7 +37,7 @@ pub fn start(ability: OpenHarmonyApp) -> Result<(), String> {
         }
     }
 
-    let catalog = craft_font_catalog::Catalog::global();
+    let catalog = craft::font_catalog::Catalog::global();
     catalog.set_app_dirs(vec![PathBuf::from("/system/fonts")]);
     catalog.scan_in_background();
     for priority in ["/system/fonts/HarmonyOS_Sans_SC.ttf", "/system/fonts/HarmonyOS_Sans_TC.ttf", "/system/fonts/HarmonyOS_Sans.ttf"] {
@@ -83,18 +90,37 @@ pub fn start(ability: OpenHarmonyApp) -> Result<(), String> {
             options,
             Box::new(move |cc| {
                 cc.egui_ctx.set_embed_viewports(true);
-                VectorcraftApp::install_ime_reset_hooks(&cc.egui_ctx);
                 let errors = files::Errors::default();
-                let mut app = VectorcraftApp::new(Session::new(), services::build(&ability, &grants, &directory, &cc.egui_ctx, &errors));
+                let mut app = VectorcraftApp::new(Session::new(), services::build(&ability, &grants, &directory, &errors));
                 let (sampler, picker) = screen::service(cc.winit_window().cloned(), cc.egui_ctx.clone());
                 app.services.screen_color = Some(sampler);
-                #[cfg(feature = "ohos-control")]
-                {
-                    app = app.with_control(crate::control_server::start(7878, cc.egui_ctx.clone()));
-                    vectorcraft_format::write_atomic(&directory.join("control.json"), b"{\"port\":7878}")?;
-                }
+                let ctx = &cc.egui_ctx;
+                let files = file_service::FileService::new(ability.clone(), grants.clone(), ctx.clone());
+                let framework = craft::host::Host::builder(AppInfo {
+                    id: vectorcraft_ui_egui::os_window::SETTINGS_APP_ID,
+                    name: vectorcraft_ui_egui::os_window::name(),
+                    version: env!("CARGO_PKG_VERSION"),
+                })
+                .files(Arc::new(files))
+                .i18n(vectorcraft_ui_egui::i18n::shared())
+                .build();
+                let url_errors = errors.clone();
+                let spec = InstallSpec::new(ShellInfo::current(), Arc::new(SystemWindows)).app_id(vectorcraft_ui_egui::os_window::APP_ID).open_links(
+                    move |url| {
+                        let future = ability.open_url(url);
+                        let errors = url_errors.clone();
+                        task::spawn(async move {
+                            if let Err(e) = future.await {
+                                files::report(&errors, format!("Open URL failed: {e}"));
+                            }
+                        });
+                        Ok(())
+                    },
+                );
                 let mut host = Host {
                     app,
+                    #[cfg(feature = "ohos-control")]
+                    control: None,
                     directory,
                     events,
                     grants,
@@ -106,6 +132,23 @@ pub fn start(ability: OpenHarmonyApp) -> Result<(), String> {
                     keep_ui: false,
                 };
                 host.restore();
+                let fonts = vectorcraft_ui_egui::configure_ui_fonts(ctx, host.app.ui_language(), None);
+                embed::install(ctx, spec, &fonts).map_err(|e| e.to_string())?;
+                egui_extras::install_image_loaders(ctx);
+                framework.clone().install(ctx);
+                host.app.host = Arc::new(framework);
+                host.app.adopt_context(ctx);
+                #[cfg(feature = "ohos-control")]
+                {
+                    let token = craft::automation::security::generate_token()?;
+                    let (rx, listener) = craft::automation::server::listen(7878, token.clone(), craft::ui::runtime::windows::WindowHost::of(ctx))?;
+                    host.control = Some(listener);
+                    host.app = host.app.with_control(rx);
+                    vectorcraft_format::write_atomic(
+                        &host.directory.join("control.json"),
+                        &serde_json::to_vec(&serde_json::json!({"port":7878,"token":token}))?,
+                    )?;
+                }
                 log::info!("VectorCraft OpenHarmony editor ready");
                 Ok(Box::new(host))
             }),
@@ -116,6 +159,8 @@ pub fn start(ability: OpenHarmonyApp) -> Result<(), String> {
 }
 
 struct Host {
+    #[cfg(feature = "ohos-control")]
+    control: Option<craft::automation::server::Listening>,
     app: VectorcraftApp,
     directory: PathBuf,
     events: Receiver<PlatformEvent>,
@@ -178,20 +223,6 @@ impl Host {
 
 impl eframe::App for Host {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // The generic inbox opens browser files without a path. Picked OHOS files retain their
-        // grant and native path so Save replaces the original and Recent Files can reopen it.
-        let arrived = self
-            .app
-            .services
-            .inbox
-            .as_ref()
-            .map(|inbox| std::mem::take(&mut *inbox.lock().unwrap_or_else(PoisonError::into_inner)))
-            .unwrap_or_default();
-        for (path, bytes) in arrived {
-            if let Err(error) = vectorcraft_ui_egui::io::open_bytes(&mut self.app, &path, &bytes, Some(path.clone())) {
-                vectorcraft_ui_egui::io::report_open_error(&mut self.app, &path, &error);
-            }
-        }
         if !self.app.file_dialog_open() {
             for event in self.events.try_iter() {
                 if let PlatformEvent::Want { uri, .. } = event
@@ -208,17 +239,19 @@ impl eframe::App for Host {
             self.app.status(error);
         }
         self.app.tick(ctx);
-        self.app.finish_ime_logic(ctx);
+        embed::logic(ctx, || self.app.close_decision());
         if self.app.ui.status == "quit" {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
-        self.app.raw_input_hook(ctx, input);
+        self.app.raw_input(ctx, input);
+        embed::before_input(ctx, |out| self.app.frame_input(out));
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        embed::before_ui(ui.ctx(), frame);
         self.app.ui(ui);
         self.picker.show(ui.ctx());
         if self.app.take_prefs_changed() || self.last_save.elapsed() >= Duration::from_secs(2) {

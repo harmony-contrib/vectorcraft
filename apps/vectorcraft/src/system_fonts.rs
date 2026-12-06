@@ -40,9 +40,10 @@ const MAX_FACE_FILES: u32 = 8;
 /// The longest file path taken, in UTF-16 units (Windows' own limit).
 const MAX_PATH: u32 = 32_767;
 
-/// Have the font scans read the font files DirectWrite and GDI list.
+/// Have the font scans read the font files DirectWrite and GDI list, in place of asking the font
+/// service for DirectWrite's collection a second time.
 pub fn install() {
-    vectorcraft_text::set_platform_font_files(font_files);
+    vectorcraft_text::set_platform_font_files_complete(font_files);
 }
 
 /// The local files of the fonts in DirectWrite's system font collection as it is now (fonts
@@ -284,8 +285,8 @@ mod tests {
     #[test]
     fn fonts_only_gdi_has_loaded_are_listed_by_their_files() {
         use windows::Win32::Graphics::Gdi::{AddFontResourceExW, FR_PRIVATE, RemoveFontResourceExW};
-        let dir = std::env::temp_dir().join(format!("vc-gdi-fonts-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::Builder::new().prefix("vc-gdi-fonts-").tempdir().unwrap();
+        let dir = temp.path();
         let file = dir.join("29457");
         let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/SourceSans3-Regular.ttf");
         let mut data = std::fs::read(source).unwrap();
@@ -303,7 +304,6 @@ mod tests {
         assert_eq!(unsafe { AddFontResourceExW(&path, FR_PRIVATE, None) }, 1);
         let files = super::font_files();
         let _ = unsafe { RemoveFontResourceExW(&path, FR_PRIVATE.0, None) };
-        let _ = std::fs::remove_dir_all(&dir);
         let wanted = file.to_string_lossy().to_lowercase();
         assert!(files.iter().any(|f| f.to_lowercase() == wanted), "{wanted} not in {} files", files.len());
     }

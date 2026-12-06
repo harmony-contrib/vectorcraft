@@ -3,17 +3,16 @@
 //! Atomic replacement needs the containing directory: a single-file grant cannot create a sibling
 //! temporary file.
 
+use craft::host::{PickKind, PickRequest, Picked};
 use openharmony_ability::OpenHarmonyApp;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
 };
-use vectorcraft_ui_egui::{FilePick, picks::PickRequest};
 use winit::platform::ohos::{
     file_access::{self, permissions},
     plugins::files::{FileDialogFilter, FileDialogOptions, FilesExt as _},
-    task,
 };
 
 // A directory read/write grant covers creating and replacing its children.
@@ -145,43 +144,32 @@ pub fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
     }
 }
 
-fn filters(pick: &FilePick) -> Vec<FileDialogFilter> {
-    pick.filters
-        .iter()
-        .filter(|(_, extensions)| !extensions.is_empty())
-        .map(|(name, extensions)| FileDialogFilter::new().name(name.clone()).pattern(extensions.join(";")))
-        .collect()
-}
-
-pub async fn pick(ability: &OpenHarmonyApp, grants: &Grants, request: PickRequest) -> Result<Vec<String>, String> {
-    let save = matches!(request, PickRequest::Save(_));
-    let folder = matches!(request, PickRequest::Folder);
-    let options = match request {
-        PickRequest::Open(pick) | PickRequest::Save(pick) => {
-            let mut options = FileDialogOptions::new(if save { "save-file" } else { "open-file" }).filters(filters(&pick));
-            if !pick.name.is_empty() {
-                let name = Path::new(&pick.name).file_name().unwrap_or_default().to_string_lossy().into_owned();
-                options = options.suggested_name(name);
-            }
-            if let Some(uri) = pick.folder.as_deref().and_then(|path| winit::platform::ohos::drag_drop::file_uri(Path::new(path))) {
-                options = options.default_location(uri);
-            }
-            options
-        }
-        PickRequest::OpenMany => FileDialogOptions::new("open-file").allow_many(true).filters(
-            vectorcraft_engine::cmd::fileio::place_filters()
-                .map(|(name, extensions)| FileDialogFilter::new().name(name).pattern(extensions.join(";")))
-                .collect(),
-        ),
-        PickRequest::Folder => FileDialogOptions::new("open-folder"),
+pub async fn pick(ability: &OpenHarmonyApp, grants: &Grants, request: &PickRequest) -> Result<Picked, String> {
+    let kind = match request.kind {
+        PickKind::Open | PickKind::OpenMany => "open-file",
+        PickKind::Folder => "open-folder",
+        PickKind::Save => "save-file",
     };
-    let response = ability.show_file_dialog(options).await.map_err(|e| e.to_string())?;
-    if save {
-        let Some(uri) = response.files.first() else { return Ok(Vec::new()) };
-        let path = winit::platform::ohos::drag_drop::file_path(uri).ok_or("Cannot resolve selected save URI")?;
-        return Ok(if grants.authorize_save(ability, &path).await? { vec![path.to_string_lossy().into_owned()] } else { Vec::new() });
+    let filters = request
+        .filters
+        .iter()
+        .filter(|f| !f.extensions.is_empty())
+        .map(|f| FileDialogFilter::new().name(f.name.clone()).pattern(f.extensions.join(";")))
+        .collect();
+    let mut options = FileDialogOptions::new(kind).allow_many(request.kind == PickKind::OpenMany).filters(filters);
+    if let Some(name) = request.file_name.as_deref().and_then(|p| Path::new(p).file_name()) {
+        options = options.suggested_name(name.to_string_lossy().into_owned());
     }
-    Ok(grants.persist(&response.files, folder)?.into_iter().map(|p| p.to_string_lossy().into_owned()).collect())
+    if let Some(uri) = request.directory.as_deref().or(request.default_directory.as_deref()).and_then(winit::platform::ohos::drag_drop::file_uri) {
+        options = options.default_location(uri);
+    }
+    let response = ability.show_file_dialog(options).await.map_err(|e| e.to_string())?;
+    let Some(uri) = response.files.first() else { return Ok(Picked::Cancelled) };
+    if request.kind == PickKind::Save {
+        let path = winit::platform::ohos::drag_drop::file_path(uri).ok_or("Cannot resolve selected save URI")?;
+        return Ok(if grants.authorize_save(ability, &path).await? { Picked::Saved { path, file_type: None } } else { Picked::Cancelled });
+    }
+    Ok(Picked::Paths(grants.persist(&response.files, request.kind == PickKind::Folder)?))
 }
 
 pub type Errors = Arc<Mutex<Vec<String>>>;
@@ -193,26 +181,6 @@ pub fn report(errors: &Errors, error: String) {
     if errors.len() < 32 {
         errors.push(error);
     }
-}
-
-pub fn start_pick(ability: OpenHarmonyApp, grants: Arc<Grants>, ctx: egui::Context, errors: Errors) -> vectorcraft_ui_egui::picks::StartPick {
-    Box::new(move |request| {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let (ability, grants, ctx, errors) = (ability.clone(), grants.clone(), ctx.clone(), errors.clone());
-        task::spawn(async move {
-            let paths = match pick(&ability, &grants, request).await {
-                Ok(paths) => paths,
-                Err(error) => {
-                    report(&errors, error);
-                    Vec::new()
-                }
-            };
-            // A closed app has no use for its dialog's answer.
-            let _ = tx.send(paths);
-            ctx.request_repaint();
-        });
-        Some(rx)
-    })
 }
 
 pub fn authorize(ability: &OpenHarmonyApp, grants: &Grants, path: &str) -> Result<(), String> {

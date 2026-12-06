@@ -14,6 +14,9 @@ pub(super) struct Content<'a> {
     pub(super) cache: Option<usize>,
     /// Document-space bounds of the painted content.
     pub(super) reach: Rect,
+    /// `reach` before the effects of an earlier part of a split stack spread it: the bounds Radial
+    /// Blur's Blur Center is placed in, so the center stays put wherever the stack splits.
+    pub(super) object: Rect,
     /// Its silhouette: Feather and Inner Glow clip to it (without one, Feather only blurs and
     /// Inner Glow is skipped).
     pub(super) outline: Option<(&'a BezPath, FillRule)>,
@@ -28,7 +31,7 @@ pub(super) struct Content<'a> {
 /// The image of the last Rasterize before a split in an effect stack ([`Renderer::raster_fx`]). It
 /// is made the first time the effects after the split draw the content and drawn from here the
 /// other times, so the content before the split is drawn once.
-pub(super) struct Kept {
+pub(crate) struct Kept {
     /// Where the effects after the split take the content from: the visible area grown by how
     /// far they paint.
     pub(super) window: Rect,
@@ -36,6 +39,17 @@ pub(super) struct Kept {
     /// [`Renderer::rasterize_image`]'s limits: the content is then drawn in that frame.
     pub(super) frame: Option<(Affine, f64)>,
     pub(super) image: std::cell::RefCell<Option<KeptImage>>,
+    /// Kept for the placements of a path's Rasterize image that the Transform effects after it
+    /// copy ([`Renderer::draw_staged`]): it holds only the image on its own grid
+    /// ([`KeptImage::Grid`]), and each placement keeps its own raster across frames.
+    pub(super) shared: bool,
+}
+
+impl Kept {
+    /// A [`Kept`] for the placements of one path's Rasterize image (`shared`).
+    pub(super) fn for_placements() -> Self {
+        Kept { window: Rect::ZERO, frame: None, image: std::cell::RefCell::new(None), shared: true }
+    }
 }
 
 #[derive(Clone)]
@@ -207,19 +221,25 @@ pub(crate) struct Reads {
     /// Pattern paints: the pattern definitions. Their art can hold anything, so content painted
     /// with a pattern reads everything else too.
     pub(super) patterns: bool,
-    /// Symbol instances and type with inline graphics: the symbols' art. Symbol art can hold
-    /// anything, so content that shows a symbol reads everything else too.
+    /// Symbol instances, type with inline graphics, pattern art and brush art: the symbols' art.
+    /// Symbol art can hold anything, so content that shows a symbol reads everything else too.
     pub(super) symbols: bool,
-    /// Images and placed documents: their pixels and files, and the options and the layer's Dim
-    /// Images they are drawn with.
+    /// Images, placed documents, symbol art, pattern art and brush art: their pixels and files,
+    /// and the options and the layer's Dim Images they are drawn with.
     pub(super) images: bool,
-    /// Brushed strokes: the brush library.
+    /// Placed documents, symbol art and brushed strokes: the global bitmap generation while
+    /// progressive previews are on. Symbol and brush art can hold placed documents. Pattern tiles
+    /// draw with progressive previews off.
+    pub(super) placed_documents: bool,
+    /// Brushed strokes, symbol art and pattern art: the brush library. Brush art can hold
+    /// anything, so content that uses a brushed stroke reads everything else too.
     pub(super) brushes: bool,
     /// Type: the fonts, whether overprinting shows ([`crate::proof::overprints`]) and the
     /// substitution highlights.
     pub(super) text: bool,
     /// Plug-in effects on its objects: the plug-ins installed. Those in the symbol and pattern art
-    /// it shows are found with the document's inputs ([`DocInputs`]).
+    /// it shows are found with the document's inputs ([`DocInputs`]). Those in brush art are found
+    /// with the brush library ([`crate::brush_fx::BrushCache`]).
     pub(super) plugins: bool,
 }
 
@@ -229,13 +249,24 @@ impl Reads {
         Self::of_all(std::iter::once(n))
     }
 
-    /// What the content of `nodes` reads together. A pattern's art can hold anything, as a
-    /// symbol's can, so content painted with a pattern reads everything else too (#1723).
+    /// What the content of `nodes` reads together. Pattern, symbol and brush art can hold anything,
+    /// so content showing any of them reads the other document resources too (#1723). Progressive bitmap
+    /// readiness follows content that holds placed documents, shows symbol art or uses brushed
+    /// strokes. Pattern tiles draw with progressive previews off.
     pub(crate) fn of_all<'a>(nodes: impl Iterator<Item = &'a Node>) -> Self {
         let mut reads = Self::default();
         nodes.for_each(|n| reads.add(n));
-        if reads.symbols || reads.patterns {
-            return Self { patterns: true, symbols: true, images: true, brushes: true, text: true, plugins: reads.plugins };
+        reads.placed_documents |= reads.symbols || reads.brushes;
+        if reads.symbols || reads.patterns || reads.brushes {
+            return Self {
+                patterns: true,
+                symbols: true,
+                images: true,
+                placed_documents: reads.placed_documents,
+                brushes: true,
+                text: true,
+                plugins: reads.plugins,
+            };
         }
         reads
     }
@@ -266,7 +297,11 @@ impl Reads {
             }
             match &c.kind {
                 NodeKind::SymbolInstance { .. } => self.symbols = true,
-                NodeKind::Image(_) | NodeKind::PlacedDocument(_) => self.images = true,
+                NodeKind::Image(_) => self.images = true,
+                NodeKind::PlacedDocument(_) => {
+                    self.images = true;
+                    self.placed_documents = true;
+                }
                 NodeKind::Text(t) => {
                     self.text = true;
                     self.symbols |= t.runs.iter().any(|r| r.inline.is_some());
@@ -314,18 +349,23 @@ impl Inputs {
 
 /// What raster contents read from the document by name or key, and the color settings, as a frame
 /// finds them ([`Renderer::doc_inputs`]): hashes of the patterns' tilings
-/// ([`crate::pattern::hash_tiling`]), of the symbols' names and art and of the images' keys and
-/// pixels, the address of the color settings, and whether the patterns' and symbols' art has a
-/// plug-in effect. Art, pixels and previews are hashed by the addresses of their shared values,
-/// and names, keys, tiles, tile types and overlaps are hashed by value. The live cache keeps these
-/// inputs with each evaluated live object, with each mesh's quads and with what each walk of a
-/// live object or of effect art found when it found no placed file (`crate::live`), and
-/// [`Renderer::fx_art`] keeps them with art that can be made from evaluated live objects.
+/// ([`crate::pattern::hash_tiling`]), of the symbols' names and art, of the images' keys and
+/// pixels and of the swatches' and patterns' names, the address of the color settings, and whether
+/// the patterns' and symbols' art has a plug-in effect. Art, pixels and previews are hashed by the
+/// addresses of their shared values, and names, keys, tiles, tile types and overlaps are hashed by
+/// value. The live cache keeps these inputs with each evaluated live object, with each mesh's quads
+/// and with what each walk of a live object or of effect art found when it found no placed file
+/// (`crate::live`), and [`Renderer::fx_art`] keeps them with art that can be made from evaluated
+/// live objects.
 pub(crate) struct DocInputs {
     pub(super) patterns: u64,
     pub(super) symbols: u64,
     pub(super) images: u64,
+    /// The swatches' and patterns' names, which the pieces of live-effect plug-ins that paint them
+    /// may name (`crate::live`).
+    pub(crate) names: u64,
     pub(crate) cms: usize,
+    pub(crate) raster_ppi: u64,
     /// Whether an object in a pattern's or a symbol's art, or in an opacity mask there, has a
     /// visible plug-in effect.
     pub(super) plugins: bool,
@@ -360,6 +400,11 @@ pub(super) fn raster_bytes(pm: &vello_cpu::Pixmap) -> usize {
 pub(crate) struct FxGeom {
     pub(crate) node: Arc<Node>,
     pub(super) g: Arc<BezPath>,
-    pub(super) items: Vec<Option<Arc<BezPath>>>,
+    /// The node with its gradients moved along with its effects, when they move.
+    pub(super) carried: Option<Arc<Node>>,
+    pub(super) items: Vec<Option<ItemGeom>>,
     pub(crate) stamp: u64,
 }
+
+/// One appearance item's own effected geometry, and how its gradient follows those effects.
+pub(super) type ItemGeom = (Arc<BezPath>, Arc<effects::Carry>);
