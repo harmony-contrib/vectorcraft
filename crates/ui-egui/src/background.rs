@@ -327,9 +327,20 @@ pub fn poll(app: &mut VectorcraftApp) {
 
 /// Wait for every job and apply its result (before quitting, closing a document, or another save
 /// of a document a job is reading).
+///
+/// On OpenHarmony the wait is bounded ([`OHOS_WAIT`]): a job stuck in a driver or the system must
+/// not hang the ability at exit. Jobs still running afterwards stay listed and are applied by
+/// [`poll`] if they finish.
 pub fn wait_all(app: &mut VectorcraftApp) {
-    wait_until(app, |_| false);
+    #[cfg(target_env = "ohos")]
+    wait_until_for(app, |_| false, Some(OHOS_WAIT));
+    #[cfg(not(target_env = "ohos"))]
+    wait_until_for(app, |_| false, None);
 }
+
+/// The longest [`wait_all`] waits on OpenHarmony, in total.
+#[cfg(target_env = "ohos")]
+pub const OHOS_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 #[cfg(test)]
 thread_local! {
@@ -341,12 +352,30 @@ thread_local! {
 /// Apply the jobs' results as they arrive (in the order the jobs were started) until `ready` holds
 /// or no job is left.
 pub fn wait_until(app: &mut VectorcraftApp, ready: impl Fn(&VectorcraftApp) -> bool) {
+    wait_until_for(app, ready, None);
+}
+
+/// [`wait_until`], giving up (leaving the unfinished jobs listed) once `limit` has passed in total.
+fn wait_until_for(app: &mut VectorcraftApp, ready: impl Fn(&VectorcraftApp) -> bool, limit: Option<std::time::Duration>) {
+    let deadline = limit.map(|l| std::time::Instant::now() + l);
     while !ready(app) && !app.background.jobs.is_empty() {
         #[cfg(test)]
         if let Some(waiting) = ON_WAIT.with_borrow_mut(Option::take) {
             waiting();
         }
-        let Some(done) = app.background.results.as_ref().and_then(|(_, rx)| rx.recv().ok()) else {
+        let received = match (deadline, app.background.results.as_ref()) {
+            (Some(deadline), Some((_, rx))) => match rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
+                Ok(done) => Some(done),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    log::warn!("background jobs still running after {limit:?}; not waiting any longer");
+                    return;
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => None,
+            },
+            (None, Some((_, rx))) => rx.recv().ok(),
+            (_, None) => None,
+        };
+        let Some(done) = received else {
             // No result can arrive: the jobs can't finish.
             for job in std::mem::take(&mut app.background.jobs) {
                 apply(app, job, Err("the background worker stopped".into()));
