@@ -321,6 +321,47 @@ pub(crate) fn dock(app: &mut VectorcraftApp, p: &Value) -> Result<Value, String>
     Ok(json!({ "tiled": app.ui.tiled, "floating": floating_indices(app) }))
 }
 
+/// Docks window `w` back under the tab strip where its tab was dropped, `strip_index` documents
+/// into the tab order (the end when it is past the last one): the document leaves its floating
+/// window, moves to that place and comes to the front ([`dock`]). A window already under the tabs
+/// just moves. Returns `{tiled, floating}` as [`dock`] does.
+pub(crate) fn dock_at(app: &mut VectorcraftApp, w: Win, strip_index: usize) -> Result<Value, String> {
+    let from = w.0;
+    if let Some((u, n)) = key(app, w).filter(|_| floats(app, w)) {
+        app.ui.floating.retain(|x| !(x.uid == u && x.view == n));
+        if let Some(v) = view_mut(app, w) {
+            v.fitted = false;
+        }
+    }
+    show_window(app, w);
+    // Taking the document out first shifts every later one left by one.
+    let to = if strip_index > from { strip_index - 1 } else { strip_index };
+    if to != from {
+        app.run("document.move", json!({ "from": from, "to": to }))?;
+    }
+    Ok(json!({ "tiled": app.ui.tiled, "floating": floating_indices(app) }))
+}
+
+/// Docks floating windows dropped on the tab strip by pointer: each document lands before the tab
+/// `over` (the tab under the pointer, which `DocumentTabs` reports for a drop on the strip) or
+/// after the last tab when the pointer is in the strip's room past them. Documents resolve by uid,
+/// so a move of an earlier one does not shift a later one's place; several dropped together keep
+/// their order. A dragged document already under the tabs is left where it is.
+pub(crate) fn dock_dropped(app: &mut VectorcraftApp, documents: &[Win], over: Option<Win>) {
+    let dropped: Vec<(u64, u32)> = documents.iter().filter_map(|w| key(app, *w)).collect();
+    // The tab under the pointer, by the document it shows: its index follows the moves below.
+    let anchor = over.and_then(|w| key(app, w)).map(|(uid, _)| uid);
+    for (uid, view) in dropped {
+        let Some(from) = app.session.documents().iter().position(|d| d.uid == uid) else { continue };
+        let gap = anchor.and_then(|a| app.session.documents().iter().position(|d| d.uid == a)).unwrap_or_else(|| app.session.documents().len());
+        if floats(app, (from, view))
+            && let Err(e) = dock_at(app, (from, view), gap)
+        {
+            app.status(e);
+        }
+    }
+}
+
 /// `window.arrange.floatAllInWindows`: every window under the tab strip goes to a floating window
 /// of its own. Returns `{floating}`.
 pub(crate) fn float_all(app: &mut VectorcraftApp) -> Result<Value, String> {

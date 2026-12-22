@@ -137,12 +137,10 @@ pub fn doc_tabs(app: &mut VectorcraftApp, ui: &mut Ui) {
                     run_reporting(app, "window.arrange.floatInWindow", json!({"index": index, "view": view, "at": [at.x, at.y]}));
                 }
             }
-            DocumentTabsEvent::DroppedInto { documents, .. } => {
-                // A tab of this strip dropped back on it past the tabs is already docked.
-                let floating: Vec<Win> = documents.into_iter().filter(|w| doc_windows::floats(app, *w)).collect();
-                for (index, view) in floating {
-                    run_reporting(app, "window.arrange.consolidateAllWindows", json!({"index": index, "view": view}));
-                }
+            DocumentTabsEvent::DroppedInto { documents, over, .. } => {
+                // The tab under the pointer, or the room past the last tab, places the docked
+                // documents (a floating window has one tab, a strip drag multiple).
+                doc_windows::dock_dropped(app, &documents, over);
             }
             // This strip has no context menu, activation, OS file drop or empty-room double click.
             _ => {}
