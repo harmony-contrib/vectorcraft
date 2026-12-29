@@ -406,6 +406,36 @@ fn a_drop_counts_the_documents_the_strip_does_not_show() {
     assert_eq!(super::tabs::reorder_target(&app, 0, last), 1, "past both of document 1's tabs: after the document");
 }
 
+/// A floating tab dropped on the strip docks its document at the tab the pointer is over: before
+/// that tab, or past the last tab when the pointer is in the strip's room after them. Several
+/// dropped together keep their order, whatever the floating documents' own indices.
+#[test]
+fn tab_reorder_index_follows_pointer() {
+    let mut app = crate::VectorcraftApp::new(Session::new(), Default::default());
+    for name in ["Alpha", "Bravo", "Charlie", "Delta"] {
+        app.run("file.new", json!({"width": 100, "height": 100, "name": name})).unwrap();
+    }
+    let order = |app: &crate::VectorcraftApp| app.session.documents().iter().map(|d| d.title()).collect::<Vec<_>>();
+    // Charlie floats; dropped on Alpha's tab, it docks first.
+    app.run("window.arrange.floatInWindow", json!({"index": 2})).unwrap();
+    let charlie = (2, 1);
+    assert!(crate::doc_windows::floats(&app, charlie), "Charlie floats first");
+    crate::doc_windows::dock_dropped(&mut app, &[charlie], Some((0, 1)));
+    assert_eq!(order(&app), ["Charlie", "Alpha", "Bravo", "Delta"], "dropped on Alpha's tab: before it");
+    // Charlie floats from the front now; the room after the tabs docks it last.
+    app.run("window.arrange.floatInWindow", json!({"index": 0})).unwrap();
+    assert!(crate::doc_windows::floats(&app, (0, 1)), "Charlie floats again");
+    crate::doc_windows::dock_dropped(&mut app, &[(0, 1)], None);
+    assert_eq!(order(&app), ["Alpha", "Bravo", "Delta", "Charlie"], "past the last tab: last");
+    // Bravo and Charlie float; dropped together on Alpha's tab they land before it in their
+    // order, each resolved by its own document rather than its index before the first move.
+    app.run("window.arrange.floatInWindow", json!({"index": 1})).unwrap();
+    app.run("window.arrange.floatInWindow", json!({"index": 3})).unwrap();
+    assert!(crate::doc_windows::floats(&app, (1, 1)) && crate::doc_windows::floats(&app, (3, 1)), "Bravo and Charlie float");
+    crate::doc_windows::dock_dropped(&mut app, &[(1, 1), (3, 1)], Some((0, 1)));
+    assert_eq!(order(&app), ["Bravo", "Charlie", "Alpha", "Delta"], "both before Alpha, in their own order");
+}
+
 /// `layers` without their ruler guides: the art.
 fn art_of(layers: &[Arc<vectorcraft_doc::Node>]) -> Vec<vectorcraft_doc::Node> {
     layers

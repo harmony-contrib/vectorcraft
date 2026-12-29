@@ -164,6 +164,23 @@ fn views_follow_closes_and_moves_made_in_one_batch() {
     assert_eq!(&zooms(&app)[..2], [4.0, 3.0]);
 }
 
+/// A floating document's tab dropped back on the strip docks the document there: it leaves its
+/// window, keeps its head among the tabs and moves to where it was dropped.
+#[test]
+fn floating_tab_returns_to_strip() {
+    let (mut app, _ctx) = app();
+    app.run("window.arrange.floatInWindow", json!({ "index": 1 })).unwrap();
+    let bravo = (1, 1);
+    assert!(crate::doc_windows::floats(&app, bravo), "Bravo floats first");
+    assert_eq!(crate::doc_windows::docked(&app), [0, 2, 3], "its tab left the strip");
+    // Its window's tab is dropped back on the strip before Delta (document 3).
+    crate::doc_windows::dock_at(&mut app, bravo, 3).unwrap();
+    assert!(!crate::doc_windows::floats(&app, bravo), "Bravo is back under the tabs");
+    assert_eq!(order(&app), ["Alpha", "Charlie", "Bravo", "Delta"], "dropped before Delta");
+    assert!(crate::doc_windows::docked_windows(&app).contains(&(2, 1)), "Bravo's tab is on the strip");
+    assert_eq!(crate::doc_windows::docked(&app), [0, 1, 2, 3], "every document has a tab; its index follows the move");
+}
+
 #[test]
 fn a_tab_dragged_off_the_strip_still_floats_and_moves_nothing() {
     let (mut app, ctx) = app();

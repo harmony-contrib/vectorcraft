@@ -104,7 +104,20 @@ pub fn doc_tabs(app: &mut VectorcraftApp, ui: &mut Ui) {
         app.canvas.carry_target = None;
     }
     let held = !carrying && ui.input(|i| i.pointer.primary_down());
-    for event in strip.show(ui).events {
+    let output = strip.show(ui);
+    // On touch, the pointer is gone by the time the strip reports the drop.
+    // Use the same item hit shapes as DocumentTabs at the actual release position.
+    let release = ui.input(|i| i.pointer.primary_released().then(|| i.pointer.interact_pos()).flatten());
+    let hit_id = output.response.id.with("drop_on_tab");
+    if let Some(at) = release {
+        let hit = craft::ui::runtime::pointer::shapes_at(ui.ctx(), at).into_iter().any(|(owner, part)| {
+            owner == output.response.id && part.is_some_and(|part| part.key.name() == "items_row")
+        });
+        ui.data_mut(|d| d.insert_temp(hit_id, hit));
+    } else if held {
+        ui.data_mut(|d| d.remove::<bool>(hit_id));
+    }
+    for event in output.events {
         if matches!(event, DocumentTabsEvent::Reordered { .. } | DocumentTabsEvent::TornOff { .. } | DocumentTabsEvent::DroppedInto { .. }) {
             ui.data_mut(|d| d.remove::<Win>(pressed));
         }
@@ -137,12 +150,12 @@ pub fn doc_tabs(app: &mut VectorcraftApp, ui: &mut Ui) {
                     run_reporting(app, "window.arrange.floatInWindow", json!({"index": index, "view": view, "at": [at.x, at.y]}));
                 }
             }
-            DocumentTabsEvent::DroppedInto { documents, .. } => {
-                // A tab of this strip dropped back on it past the tabs is already docked.
-                let floating: Vec<Win> = documents.into_iter().filter(|w| doc_windows::floats(app, *w)).collect();
-                for (index, view) in floating {
-                    run_reporting(app, "window.arrange.consolidateAllWindows", json!({"index": index, "view": view}));
-                }
+            DocumentTabsEvent::DroppedInto { documents, over, .. } => {
+                // A nonempty strip gives even its trailing gap the last tab's key.
+                // Only use that key if the pointer was actually over the last tab.
+                let hit = ui.data_mut(|d| d.remove_temp::<bool>(hit_id)).unwrap_or(false);
+                let anchor = over.filter(|w| tabs.last().is_none_or(|tab| tab.id != *w) || hit || output.hovered == Some(*w));
+                doc_windows::dock_dropped(app, &documents, anchor);
             }
             // This strip has no context menu, activation, OS file drop or empty-room double click.
             _ => {}
