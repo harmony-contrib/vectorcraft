@@ -105,16 +105,18 @@ pub fn doc_tabs(app: &mut VectorcraftApp, ui: &mut Ui) {
     }
     let held = !carrying && ui.input(|i| i.pointer.primary_down());
     let output = strip.show(ui);
-    // A touch release can clear hover before the drop event. Remember the last
-    // hit during this drag, including None when the finger moves into empty space.
-    let drag_hover = output.response.id.with("drag_hover");
-    let last_hover = ui.data_mut(|d| {
-        let previous = d.remove_temp::<Win>(drag_hover);
-        if held && let Some(w) = output.hovered {
-            d.insert_temp(drag_hover, w);
-        }
-        previous
-    });
+    // On touch, the pointer is gone by the time the strip reports the drop.
+    // Use the same item hit shapes as DocumentTabs at the actual release position.
+    let release = ui.input(|i| i.pointer.primary_released().then(|| i.pointer.interact_pos()).flatten());
+    let hit_id = output.response.id.with("drop_on_tab");
+    if let Some(at) = release {
+        let hit = craft::ui::runtime::pointer::shapes_at(ui.ctx(), at).into_iter().any(|(owner, part)| {
+            owner == output.response.id && part.is_some_and(|part| part.key.name() == "items_row")
+        });
+        ui.data_mut(|d| d.insert_temp(hit_id, hit));
+    } else if held {
+        ui.data_mut(|d| d.remove::<bool>(hit_id));
+    }
     for event in output.events {
         if matches!(event, DocumentTabsEvent::Reordered { .. } | DocumentTabsEvent::TornOff { .. } | DocumentTabsEvent::DroppedInto { .. }) {
             ui.data_mut(|d| d.remove::<Win>(pressed));
@@ -151,9 +153,8 @@ pub fn doc_tabs(app: &mut VectorcraftApp, ui: &mut Ui) {
             DocumentTabsEvent::DroppedInto { documents, over, .. } => {
                 // A nonempty strip gives even its trailing gap the last tab's key.
                 // Only use that key if the pointer was actually over the last tab.
-                let anchor = over.filter(|w| {
-                    tabs.last().is_none_or(|tab| tab.id != *w) || output.hovered.or(last_hover) == Some(*w)
-                });
+                let hit = ui.data_mut(|d| d.remove_temp::<bool>(hit_id)).unwrap_or(false);
+                let anchor = over.filter(|w| tabs.last().is_none_or(|tab| tab.id != *w) || hit || output.hovered == Some(*w));
                 doc_windows::dock_dropped(app, &documents, anchor);
             }
             // This strip has no context menu, activation, OS file drop or empty-room double click.
