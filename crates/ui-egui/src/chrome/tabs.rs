@@ -105,6 +105,16 @@ pub fn doc_tabs(app: &mut VectorcraftApp, ui: &mut Ui) {
     }
     let held = !carrying && ui.input(|i| i.pointer.primary_down());
     let output = strip.show(ui);
+    // A touch release can clear hover before the drop event. Remember the last
+    // hit during this drag, including None when the finger moves into empty space.
+    let drag_hover = output.response.id.with("drag_hover");
+    let last_hover = ui.data_mut(|d| {
+        let previous = d.remove_temp::<Win>(drag_hover);
+        if held && let Some(w) = output.hovered {
+            d.insert_temp(drag_hover, w);
+        }
+        previous
+    });
     for event in output.events {
         if matches!(event, DocumentTabsEvent::Reordered { .. } | DocumentTabsEvent::TornOff { .. } | DocumentTabsEvent::DroppedInto { .. }) {
             ui.data_mut(|d| d.remove::<Win>(pressed));
@@ -138,10 +148,13 @@ pub fn doc_tabs(app: &mut VectorcraftApp, ui: &mut Ui) {
                     run_reporting(app, "window.arrange.floatInWindow", json!({"index": index, "view": view, "at": [at.x, at.y]}));
                 }
             }
-            DocumentTabsEvent::DroppedInto { documents, .. } => {
-                // A nonempty strip gives even its trailing gap the nearest tab's key.
-                // Only a tab actually under the pointer should anchor the insertion.
-                doc_windows::dock_dropped(app, &documents, output.hovered);
+            DocumentTabsEvent::DroppedInto { documents, over, .. } => {
+                // A nonempty strip gives even its trailing gap the last tab's key.
+                // Only use that key if the pointer was actually over the last tab.
+                let anchor = over.filter(|w| {
+                    tabs.last().is_none_or(|tab| tab.id != *w) || output.hovered.or(last_hover) == Some(*w)
+                });
+                doc_windows::dock_dropped(app, &documents, anchor);
             }
             // This strip has no context menu, activation, OS file drop or empty-room double click.
             _ => {}
