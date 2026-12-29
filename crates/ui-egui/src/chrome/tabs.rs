@@ -104,7 +104,8 @@ pub fn doc_tabs(app: &mut VectorcraftApp, ui: &mut Ui) {
         app.canvas.carry_target = None;
     }
     let held = !carrying && ui.input(|i| i.pointer.primary_down());
-    for event in strip.show(ui).events {
+    let output = strip.show(ui);
+    for event in output.events {
         if matches!(event, DocumentTabsEvent::Reordered { .. } | DocumentTabsEvent::TornOff { .. } | DocumentTabsEvent::DroppedInto { .. }) {
             ui.data_mut(|d| d.remove::<Win>(pressed));
         }
@@ -137,10 +138,10 @@ pub fn doc_tabs(app: &mut VectorcraftApp, ui: &mut Ui) {
                     run_reporting(app, "window.arrange.floatInWindow", json!({"index": index, "view": view, "at": [at.x, at.y]}));
                 }
             }
-            DocumentTabsEvent::DroppedInto { documents, over, .. } => {
-                // The tab under the pointer, or the room past the last tab, places the docked
-                // documents (a floating window has one tab, a strip drag multiple).
-                doc_windows::dock_dropped(app, &documents, over);
+            DocumentTabsEvent::DroppedInto { documents, .. } => {
+                // A nonempty strip gives even its trailing gap the nearest tab's key.
+                // Only a tab actually under the pointer should anchor the insertion.
+                doc_windows::dock_dropped(app, &documents, output.hovered);
             }
             // This strip has no context menu, activation, OS file drop or empty-room double click.
             _ => {}

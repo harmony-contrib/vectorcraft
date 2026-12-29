@@ -343,7 +343,7 @@ pub(crate) fn dock_at(app: &mut VectorcraftApp, w: Win, strip_index: usize) -> R
 }
 
 /// Docks floating windows dropped on the tab strip by pointer: each document lands before the tab
-/// `over` (the tab under the pointer, which `DocumentTabs` reports for a drop on the strip) or
+/// `over` (the tab under the pointer) or
 /// after the last tab when the pointer is in the strip's room past them. Documents resolve by uid,
 /// so a move of an earlier one does not shift a later one's place; several dropped together keep
 /// their order. A dragged document already under the tabs is left where it is.
